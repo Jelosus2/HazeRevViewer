@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import type { ActionMenuEntry, ActorLine, HomeRecord, LayerName, Placement, PrefabNode, SkinRecord, Stage, StageRoot } from "@/data/types";
 import type { SceneInteractions, SceneLayers } from "@/spine/sceneInteraction";
+import type { VoicePlayer } from "@/audio/voicePlayer";
 
 import SceneActionMenu from "./SceneActionMenu.vue";
 
 import { fetchJson } from "@/data/fetchData";
 import { loadSkeleton } from "@/spine/loadSkeleton";
 import { createSceneInteractions } from "@/spine/sceneInteraction";
+import { createVoicePlayer } from "@/audio/voicePlayer";
 import { Application, Container, Graphics, Rectangle } from "pixi.js";
 import { Spine } from "@pixi-spine/runtime-3.8";
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
@@ -33,12 +35,15 @@ const currentState = ref("");
 const subtitle = ref("");
 const showHotspots = ref(false);
 const showMenu = ref(true);
+const voiceEnabled = ref(true);
+const hasVoice = ref(false);
 
 const hotspotOutlines = new Map<number, Graphics>();
 const stateGroups = new Map<string, number>();
 
 let app: Application | undefined;
 let highlightedRegion: number | null = null;
+let voice: VoicePlayer | null = null;
 
 interface ResolvedLayer {
     prefab: PrefabNode;
@@ -138,6 +143,15 @@ async function playMenuEntry(entry: ActionMenuEntry) {
 
 async function build() {
     const skin = await fetchJson<SkinRecord>(`skins/${props.skinId}.json`);
+
+    if (skin.audio)
+    {
+        hasVoice.value = true;
+
+        voice = createVoicePlayer(skin.audio);
+        voice.setVolume(voiceEnabled.value ? 1 : 0);
+    }
+
     const needsHome = skin.fallback.home !== null && (skin.fallback.background || skin.fallback.foreground);
     const home = needsHome ? await fetchJson<HomeRecord>(`homes/${skin.fallback.home}.json`) : null;
     const stage = props.stage;
@@ -258,7 +272,14 @@ function buildHotspots(skin: SkinRecord, root: StageRoot, frame: [number, number
 }
 
 function showLine(line: ActorLine | null) {
-    subtitle.value = line?.text ?? "";
+    const text = line?.text ?? "";
+
+    subtitle.value = text;
+
+    void voice?.play(line?.audioCue ?? null, () => {
+        if (subtitle.value === text)
+            subtitle.value = "";
+    });
 }
 
 function syncMenu(state: string) {
@@ -283,6 +304,7 @@ watch(selected, (name) => {
 });
 
 watch(showHotspots, refreshHotspots);
+watch(voiceEnabled, (enabled) => voice?.setVolume(enabled ? 1 : 0));
 
 onMounted(async () => {
     app = new Application({
@@ -305,7 +327,10 @@ onMounted(async () => {
     }
 });
 
-onBeforeUnmount(() => app?.destroy(true, { children: true }));
+onBeforeUnmount(() => {
+    voice?.dispose();
+    app?.destroy(true, { children: true });
+});
 </script>
 
 <template>
@@ -333,6 +358,13 @@ onBeforeUnmount(() => app?.destroy(true, { children: true }));
                 >
                     <input v-model="showMenu" type="checkbox">
                     Show actions
+                </label>
+                <label
+                    v-if="hasVoice"
+                    class="flex items-center gap-1 rounded bg-sidebar/90 px-2 py-1 text-xs text-muted"
+                >
+                    <input v-model="voiceEnabled" type="checkbox">
+                    Voice
                 </label>
             </template>
         </div>

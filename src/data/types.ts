@@ -53,6 +53,7 @@ export interface SkinRecord {
     actionMenu: ActionMenuEntry[];
     actorLines: Record<string, ActorLine>;
     actionMenuGroupStates: Record<string, string>;
+    audio: SkinAudio | null;
 }
 
 export interface StageRoot {
@@ -144,4 +145,16 @@ export interface Hotspot {
     width: number;
     height: number;
     parseWarning?: string;
+}
+
+export interface VoiceCue {
+    part: number;
+    start: number;
+    duration: number;
+}
+
+export interface SkinAudio {
+    bankHash: string;
+    parts: string[];
+    cues: Record<string, VoiceCue>;
 }
