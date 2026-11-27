@@ -27,6 +27,9 @@ export interface SkinLayer {
     source: string;
     prefab?: PrefabNode;
     error?: string;
+    sprite?: boolean;
+    empty?: boolean;
+    image?: string;
 }
 
 export interface SkinRecord {
@@ -41,6 +44,8 @@ export interface SkinRecord {
         foreground: Placement | null;
     };
     layers: Partial<Record<LayerName, SkinLayer>>;
+    fallback: { home: number | null; background: boolean; foreground: boolean };
+    initialAnimations: Record<LayerName, string>;
 }
 
 export interface StageRoot {
@@ -56,14 +61,30 @@ export interface Stage {
     frame: [number, number];
 }
 
+export interface CatalogSkin {
+    id: number;
+    roleID: number | null;
+    roleName: string | null;
+    name: string;
+    isDefault: boolean;
+    newSystem: boolean;
+    file: string;
+    thumbnail: string | null;
+    artwork: string | null;
+    layers: LayerName[];
+}
+
 export interface Catalog {
     packageVersion: string;
     stages: Record<StageName, Stage>;
-    skins: Array<{
-        id: number;
-        roleID: number | null;
-        name: string;
-        newSystem: boolean;
-        file: string
-    }>;
+    skins: CatalogSkin[];
+}
+
+export interface HomeRecord {
+    id: number;
+    placement: {
+        background: Placement | null;
+        foreground: Placement | null;
+    };
+    layers: Partial<Record<LayerName, SkinLayer>>;
 }

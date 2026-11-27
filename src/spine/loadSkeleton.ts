@@ -1,5 +1,5 @@
 import { DATA_ROOT, fetchJson, fetchOk } from "@/data/fetchData";
-import { Assets, Rectangle, Texture, type BaseTexture } from "pixi.js";
+import { Assets, BaseTexture, Rectangle, Texture } from "pixi.js";
 import { AtlasAttachmentLoader, SkeletonBinary, SkeletonJson, type SkeletonData } from "@pixi-spine/runtime-3.8";
 import { TextureAtlas } from "@pixi-spine/base";
 
@@ -16,10 +16,10 @@ export interface SkeletonIndex {
     skeleton: string;
     skeletonFormat: "binary" | "json";
     atlas: string;
+    scale: number;
     defaultMix: number;
     mixes: Array<{ from: string; to: string; duration: number }>;
     straightAlpha: boolean;
-    scale: number;
     pages: SpinePage[];
 }
 
@@ -33,18 +33,19 @@ interface LoadedPage {
     base: BaseTexture;
 }
 
+const PLACEHOLDER_MARGIN = 16;
+
 async function loadPage(dir: string, info: SpinePage): Promise<[string, LoadedPage]> {
     const texture = await Assets.load<Texture>(dir + info.file);
 
     return [info.file, { info, base: texture.baseTexture }];
 }
 
-/** Unity stretches atlas pages to its import size; map atlas-pixel frames onto the real texture. */
-function rescaleRegions(atlas: TextureAtlas, pages: Map<string, LoadedPage>) {
+function placeRegions(atlas: TextureAtlas, pages: Map<string, LoadedPage>) {
     for (const region of atlas.regions)
     {
         const page = pages.get(region.page.name);
-        if (!page?.info.stretched)
+        if (!page)
             continue;
 
         const kx = page.info.textureSize[0] / page.info.atlasSize[0];
@@ -52,14 +53,31 @@ function rescaleRegions(atlas: TextureAtlas, pages: Map<string, LoadedPage>) {
         const { frame, orig, trim, rotate } = region.texture;
         const x = frame.x * kx;
         const y = frame.y * ky;
-        const scaled = new Rectangle(
-            x,
-            y,
-            Math.min(frame.width * kx, page.base.width - x),
-            Math.min(frame.height * ky, page.base.height - y)
-        );
+        const width = frame.width * kx;
+        const height = frame.height * ky;
+        const overflowX = Math.max(0, x + width - page.base.width);
+        const overflowY = Math.max(0, y + height - page.base.height);
+        const placedTrim = trim ? trim.clone() : new Rectangle(0, 0, orig.width, orig.height);
 
-        region.texture = new Texture(page.base, scaled, orig.clone(), trim?.clone(), rotate);
+        if (rotate === 0)
+        {
+            placedTrim.width -= overflowX / kx;
+            placedTrim.height -= overflowY / ky;
+        }
+        else
+        {
+            placedTrim.width -= overflowY / ky;
+            placedTrim.height -= overflowX / kx;
+        }
+
+        region.texture = new Texture(
+            page.base,
+            new Rectangle(x, y, width - overflowX, height - overflowY),
+            orig.clone(),
+            placedTrim,
+            rotate
+        );
+        region.page.baseTexture = page.base;
     }
 }
 
@@ -81,11 +99,12 @@ export async function loadSkeleton(indexPath: string): Promise<LoadedSkeleton> {
             if (!page)
                 throw new Error(`Atlas page ${pageName} not in ${indexPath}`);
 
-            done(page.base);
+            const [width, height] = page.info.atlasSize;
+            done(new BaseTexture(null, { width: width + PLACEHOLDER_MARGIN, height: height + PLACEHOLDER_MARGIN }));
         }, (loaded) => resolve(loaded));
     });
 
-    rescaleRegions(atlas, pages);
+    placeRegions(atlas, pages);
 
     const attachmentLoader = new AtlasAttachmentLoader(atlas);
     let skeletonData: SkeletonData;

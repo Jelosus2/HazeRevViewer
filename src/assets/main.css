@@ -1,1 +1,22 @@
 @import "tailwindcss";
+
+@theme {
+    --color-page: #1b1d22;
+    --color-sidebar: #23262d;
+    --color-stage: #1f2228;
+    --color-control: #2b2f37;
+    --color-line: #3a3f49;
+    --color-hover: #30343d;
+    --color-selected: #3d4f6b;
+    --color-focus: #8fb4e8;
+    --color-muted: #c3c8d2;
+    --color-subtle: #9aa1ad;
+}
+
+:root {
+    color-scheme: dark;
+}
+
+* {
+    scrollbar-width: thin;
+}
