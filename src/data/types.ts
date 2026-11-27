@@ -46,6 +46,13 @@ export interface SkinRecord {
     layers: Partial<Record<LayerName, SkinLayer>>;
     fallback: { home: number | null; background: boolean; foreground: boolean };
     initialAnimations: Record<LayerName, string>;
+    newSystem: boolean;
+    hotspots: Hotspot[];
+    states: StateRow[];
+    stateMachine: StateMachine | null;
+    actionMenu: ActionMenuEntry[];
+    actorLines: Record<string, ActorLine>;
+    actionMenuGroupStates: Record<string, string>;
 }
 
 export interface StageRoot {
@@ -87,4 +94,54 @@ export interface HomeRecord {
         foreground: Placement | null;
     };
     layers: Partial<Record<LayerName, SkinLayer>>;
+}
+
+export interface ActionOption {
+    touchAnimation: string | null;
+    switchAnimation: string | null;
+    actorLineID: number | null;
+    weight: number | null;
+    foregroundAnimation: string | null;
+    backgroundAnimation: string | null;
+    parseWarning?: string;
+}
+
+export interface StateRow {
+    rowID: number;
+    state: string;
+    condition: number;
+    options: ActionOption[];
+}
+
+export interface StateMachine {
+    initialState: string;
+    rows: Record<string, Record<string, number>>;
+}
+
+export interface ActionMenuEntry {
+    id: number;
+    stateID: number;
+    range: number;
+    nameID: string;
+    label: string | null;
+    touchAnimation: string | null;
+    switchAnimation: string | null;
+    foregroundAnimation: string | null;
+    backgroundAnimation: string | null;
+    actorLineID: number | null;
+    switchState: number;
+}
+
+export interface ActorLine {
+    text: string | null;
+    audioCue: string | null;
+}
+
+export interface Hotspot {
+    region: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    parseWarning?: string;
 }

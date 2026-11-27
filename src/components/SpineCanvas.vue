@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import type { LayerName, Placement, PrefabNode, SkinRecord, Stage, HomeRecord } from "@/data/types";
+import type { ActionMenuEntry, ActorLine, HomeRecord, LayerName, Placement, PrefabNode, SkinRecord, Stage, StageRoot } from "@/data/types";
+import type { SceneInteractions, SceneLayers } from "@/spine/sceneInteraction";
+
+import SceneActionMenu from "./SceneActionMenu.vue";
 
 import { fetchJson } from "@/data/fetchData";
 import { loadSkeleton } from "@/spine/loadSkeleton";
-import { Application, Container, Graphics } from "pixi.js";
+import { createSceneInteractions } from "@/spine/sceneInteraction";
+import { Application, Container, Graphics, Rectangle } from "pixi.js";
 import { Spine } from "@pixi-spine/runtime-3.8";
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
@@ -14,14 +18,27 @@ const props = defineProps<{
 
 const LAYER_ORDER: LayerName[] = ["background", "role", "foreground"];
 const FALLBACK_ANIMATION = "idle";
+const HOTSPOT_COLOR = 0xffd166;
 
 const host = ref<HTMLDivElement>();
 const animations = ref<string[]>([]);
 const selected = ref("");
 const error = ref("");
 const role = shallowRef<Spine>();
+const scene = shallowRef<SceneInteractions | null>(null);
+const menuEntries = shallowRef<ActionMenuEntry[]>([]);
+const menuGroup = ref(1);
+const playingEntry = ref<number | null>(null);
+const currentState = ref("");
+const subtitle = ref("");
+const showHotspots = ref(false);
+const showMenu = ref(true);
+
+const hotspotOutlines = new Map<number, Graphics>();
+const stateGroups = new Map<string, number>();
 
 let app: Application | undefined;
+let highlightedRegion: number | null = null;
 
 interface ResolvedLayer {
     prefab: PrefabNode;
@@ -94,12 +111,38 @@ async function buildNode(node: PrefabNode, isRoot: boolean, animation: string, s
     return container;
 }
 
+async function playMenuEntry(entry: ActionMenuEntry) {
+    if (!scene.value)
+        return;
+
+    const { line, state, done } = scene.value.playMenuEntry(entry);
+
+    playingEntry.value = entry.id;
+    currentState.value = state;
+    highlightedRegion = entry.range !== 0 ? entry.range : null;
+
+    refreshHotspots();
+    showLine(line);
+
+    await done;
+
+    if (playingEntry.value !== entry.id)
+        return;
+
+    playingEntry.value = null;
+    highlightedRegion = null;
+
+    refreshHotspots();
+    syncMenu(scene.value.currentState());
+}
+
 async function build() {
     const skin = await fetchJson<SkinRecord>(`skins/${props.skinId}.json`);
     const needsHome = skin.fallback.home !== null && (skin.fallback.background || skin.fallback.foreground);
     const home = needsHome ? await fetchJson<HomeRecord>(`homes/${skin.fallback.home}.json`) : null;
     const stage = props.stage;
     const world = new Container();
+    const layerSpines: SceneLayers = {};
 
     for (const layer of LAYER_ORDER)
     {
@@ -116,6 +159,8 @@ async function build() {
         world.addChild(container);
 
         const mainSpine = spines[0];
+        if (mainSpine)
+            layerSpines[layer] = mainSpine;
 
         if (layer === "role" && mainSpine)
         {
@@ -123,6 +168,21 @@ async function build() {
             animations.value = mainSpine.spineData.animations.map((animation) => animation.name);
             selected.value = skin.initialAnimations.role;
         }
+    }
+
+    const interactions = skin.newSystem ? createSceneInteractions(skin, layerSpines) : null;
+
+    if (interactions)
+    {
+        for (const [group, state] of Object.entries(skin.actionMenuGroupStates))
+            stateGroups.set(state, Number(group));
+
+        scene.value = interactions;
+        currentState.value = interactions.currentState();
+        menuEntries.value = skin.actionMenu;
+
+        syncMenu(currentState.value);
+        world.addChild(buildHotspots(skin, stage.roots.role, stage.frame));
     }
 
     const [frameWidth, frameHeight] = stage.frame;
@@ -148,10 +208,81 @@ async function build() {
     app!.stage.addChild(world);
 }
 
+
+function refreshHotspots() {
+    for (const [region, outline] of hotspotOutlines)
+        outline.alpha = showHotspots.value || region === highlightedRegion ? 1 : 0;
+}
+
+function createHotspot(region: number, area: Rectangle): Graphics {
+    const hotspot = new Graphics();
+
+    hotspot.lineStyle(4, HOTSPOT_COLOR, 1)
+        .beginFill(HOTSPOT_COLOR, 0.15)
+        .drawRect(area.x, area.y, area.width, area.height)
+        .endFill();
+
+    hotspot.hitArea = area;
+    hotspot.eventMode = "static";
+    hotspot.cursor = "pointer";
+    hotspot.alpha = 0;
+
+    hotspot.on("pointertap", () => onTap(region));
+    hotspotOutlines.set(region, hotspot);
+
+    return hotspot;
+}
+
+function buildHotspots(skin: SkinRecord, root: StageRoot, frame: [number, number]): Container {
+    const container = new Container();
+    const hotspots = skin.hotspots.filter((hotspot) => !hotspot.parseWarning).sort((a, b) => a.region - b.region);
+
+    if (!hotspots.length)
+    {
+        const [width, height] = frame;
+        container.addChild(createHotspot(0, new Rectangle(-width / 2, -height / 2, width, height)));
+
+        return container;
+    }
+
+    container.position.set(root.x, -root.y);
+    container.scale.set(root.scale);
+
+    for (const hotspot of hotspots)
+    {
+        const area = new Rectangle(hotspot.x - hotspot.width / 2, -hotspot.y - hotspot.height / 2, hotspot.width, hotspot.height);
+        container.addChild(createHotspot(hotspot.region, area));
+    }
+
+    return container;
+}
+
+function showLine(line: ActorLine | null) {
+    subtitle.value = line?.text ?? "";
+}
+
+function syncMenu(state: string) {
+    const group = stateGroups.get(state);
+    if (group !== undefined)
+        menuGroup.value = group;
+}
+
+function onTap(region: number) {
+    const reaction = scene.value?.tap(region);
+    if (!reaction)
+        return;
+
+    currentState.value = reaction.state;
+    syncMenu(reaction.state);
+    showLine(reaction.line);
+}
+
 watch(selected, (name) => {
-    if (name && role.value)
+    if (name && role.value && !scene.value)
         role.value.state.setAnimation(0, name, true);
 });
+
+watch(showHotspots, refreshHotspots);
 
 onMounted(async () => {
     app = new Application({
@@ -180,13 +311,45 @@ onBeforeUnmount(() => app?.destroy(true, { children: true }));
 <template>
     <div class="relative">
         <div ref="host" class="absolute inset-0"></div>
-        <select
-            v-model="selected"
-            class="absolute top-4 left-4 rounded border border-neutral-600 bg-neutral-900/80 px-2 py-1 text-sm text-neutral-100"
-            :disabled="!animations.length"
-        >
-            <option v-for="name in animations" :key="name" :value="name">{{ name }}</option>
-        </select>
+
+        <div class="absolute top-4 left-4 flex items-center gap-2">
+            <select
+                v-if="!scene"
+                v-model="selected"
+                class="rounded border border-neutral-600 bg-neutral-900/80 px-2 py-1 text-sm text-neutral-100"
+                :disabled="!animations.length"
+            >
+                <option v-for="name in animations" :key="name" :value="name">{{ name }}</option>
+            </select>
+            <template v-else>
+                <span class="rounded bg-sidebar/90 px-2 py-1 text-xs text-muted">State: {{ currentState }}</span>
+                <label class="flex items-center gap-1 rounded bg-sidebar/90 px-2 py-1 text-xs text-muted">
+                    <input v-model="showHotspots" type="checkbox">
+                    Show hotspots
+                </label>
+                <label
+                    v-if="menuEntries.length"
+                    class="flex items-center gap-1 rounded bg-sidebar/90 px-2 py-1 text-xs text-muted"
+                >
+                    <input v-model="showMenu" type="checkbox">
+                    Show actions
+                </label>
+            </template>
+        </div>
+
+        <SceneActionMenu
+            v-if="scene && menuEntries.length && showMenu"
+            class="absolute top-4 right-4 max-h-[70%]"
+            :entries="menuEntries"
+            :group="menuGroup"
+            :playing-id="playingEntry"
+            @play="playMenuEntry"
+        />
+
+        <p
+            v-if="subtitle"
+            class="absolute inset-x-4 bottom-4 mx-auto max-w-2xl rounded-lg bg-black/70 px-4 py-2 text-center text-sm text-white"
+        >{{ subtitle }}</p>
         <p v-if="error" class="absolute bottom-4 left-4 text-sm text-red-400">{{ error }}</p>
     </div>
 </template>
