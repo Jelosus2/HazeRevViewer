@@ -1,3 +1,5 @@
+import type { TextSource } from "@/types/localization";
+
 export type LayerName = "background" | "role" | "foreground";
 export type StageName = "home" | "skin";
 
@@ -80,6 +82,10 @@ export interface CatalogSkin {
     thumbnail: string | null;
     artwork: string | null;
     layers: LayerName[];
+    nameEnglish?: string | null;
+    nameEnglishSource?: TextSource | null;
+    roleNameEnglish?: string | null;
+    roleNameEnglishSource?: TextSource | null;
 }
 
 export interface Catalog {
@@ -131,11 +137,15 @@ export interface ActionMenuEntry {
     backgroundAnimation: string | null;
     actorLineID: number | null;
     switchState: number;
+    labelEnglish?: string | null;
+    labelEnglishSource?: TextSource | null;
 }
 
 export interface ActorLine {
     text: string | null;
     audioCue: string | null;
+    textEnglish?: string | null;
+    textEnglishSource?: TextSource | null;
 }
 
 export interface Hotspot {

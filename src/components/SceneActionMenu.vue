@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import type { ActionMenuEntry } from "@/data/types";
 
+import { menuLabel } from "@/data/localizedText";
+import { useSettingsStore } from "@/stores/settingsStore";
+import { storeToRefs } from "pinia";
 import { computed } from "vue";
 
 const props = defineProps<{
@@ -8,6 +11,8 @@ const props = defineProps<{
     group: number;
     playingId: number | null;
 }>();
+
+const { textLanguage } = storeToRefs(useSettingsStore());
 
 const emit = defineEmits<{
     play: [entry: ActionMenuEntry];
@@ -27,7 +32,7 @@ const groupEntries = computed(() => props.entries.filter((entry) => entry.stateI
                     :class="playingId === entry.id ? 'bg-selected text-white' : 'text-muted hover:bg-hover'"
                     class="min-h-9 w-full rounded px-3 py-1 text-left focus-visible:outline-2 focus-visible:outline-focus"
                     @click="emit('play', entry)"
-                >{{ entry.label ?? entry.nameID }}</button>
+                >{{ menuLabel(entry, textLanguage) }}</button>
             </li>
         </ul>
     </div>

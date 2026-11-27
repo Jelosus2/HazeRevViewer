@@ -9,9 +9,11 @@ import AssetSidebar from "./components/AssetSidebar.vue";
 import SiteFooter from "./components/SiteFooter.vue";
 import SiteNavbar from "./components/SiteNavbar.vue";
 import SpineCanvas from "./components/SpineCanvas.vue";
+import SettingsModal from "./components/SettingsModal.vue";
 
 import { fetchJson } from "./data/fetchData";
 import { buildViewerCatalog } from "./data/buildViewerCatalog";
+import { useSettingsStore } from "./stores/settingsStore";
 import { computed, onMounted, ref, shallowRef } from "vue";
 
 const data = shallowRef<Catalog | null>(null);
@@ -21,8 +23,11 @@ const selectedItemId = ref<string | null>(null);
 const loading = ref(true);
 const errorMessage = ref("");
 const assetsOpen = ref(false);
+const settingsOpen = ref(false);
 
-const catalog = computed(() => buildViewerCatalog(data.value));
+const settingsStore = useSettingsStore();
+
+const catalog = computed(() => buildViewerCatalog(data.value, settingsStore.textLanguage));
 const selectedItem = computed(() => catalog.value[category.value].find((item) => item.id === selectedItemId.value));
 const categoryLabel = computed(() => viewerCategories.find((item) => item.id === category.value)?.label ?? "Assets");
 
@@ -56,7 +61,7 @@ onMounted(async () => {
 
 <template>
     <div class="flex h-dvh min-h-0 flex-col overflow-hidden bg-page text-white">
-        <SiteNavbar :assets-open="assetsOpen" @assets="assetsOpen = true" />
+        <SiteNavbar :assets-open="assetsOpen" @assets="assetsOpen = true" @settings="settingsOpen = true" />
 
         <main class="flex min-h-0 flex-1">
             <AssetSidebar
@@ -122,5 +127,10 @@ onMounted(async () => {
         />
 
         <AssetArtworkModal v-model:artwork="artwork" />
+
+        <SettingsModal
+            v-model:open="settingsOpen"
+            v-model:text-language="settingsStore.textLanguage"
+        />
     </div>
 </template>

@@ -9,9 +9,12 @@ import { fetchJson } from "@/data/fetchData";
 import { loadSkeleton } from "@/spine/loadSkeleton";
 import { createSceneInteractions } from "@/spine/sceneInteraction";
 import { createVoicePlayer } from "@/audio/voicePlayer";
+import { lineText } from "@/data/localizedText";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { Application, Container, Graphics, Rectangle } from "pixi.js";
 import { Spine } from "@pixi-spine/runtime-3.8";
-import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, shallowRef, watch, computed } from "vue";
+import { storeToRefs } from "pinia";
 
 const props = defineProps<{
     skinId: number;
@@ -32,7 +35,8 @@ const menuEntries = shallowRef<ActionMenuEntry[]>([]);
 const menuGroup = ref(1);
 const playingEntry = ref<number | null>(null);
 const currentState = ref("");
-const subtitle = ref("");
+const { textLanguage } = storeToRefs(useSettingsStore());
+const currentLine = shallowRef<ActorLine | null>(null);
 const showHotspots = ref(false);
 const showMenu = ref(true);
 const voiceEnabled = ref(true);
@@ -50,6 +54,8 @@ interface ResolvedLayer {
     placement: Placement;
     mirrorable: boolean;
 }
+
+const subtitle = computed(() => lineText(currentLine.value, textLanguage.value));
 
 function resolveLayer(skin: SkinRecord, home: HomeRecord | null, layer: LayerName): ResolvedLayer | null {
     if (layer === "role")
@@ -272,13 +278,11 @@ function buildHotspots(skin: SkinRecord, root: StageRoot, frame: [number, number
 }
 
 function showLine(line: ActorLine | null) {
-    const text = line?.text ?? "";
-
-    subtitle.value = text;
+    currentLine.value = line;
 
     void voice?.play(line?.audioCue ?? null, () => {
-        if (subtitle.value === text)
-            subtitle.value = "";
+        if (currentLine.value === line)
+            currentLine.value = null;
     });
 }
 
@@ -380,8 +384,8 @@ onBeforeUnmount(() => {
 
         <p
             v-if="subtitle"
-            class="absolute inset-x-4 bottom-4 mx-auto max-w-2xl rounded-lg bg-black/70 px-4 py-2 text-center text-sm text-white"
-        >{{ subtitle }}</p>
+            class="absolute inset-x-4 bottom-4 mx-auto max-w-2xl rounded-lg bg-black/70 px-4 py-2 text-center text-sm whitespace-pre-line text-white"
+        >{{ subtitle.text }}<span v-if="subtitle.ai" class="mt-1 block text-xs text-subtle">AI translation</span></p>
         <p v-if="error" class="absolute bottom-4 left-4 text-sm text-red-400">{{ error }}</p>
     </div>
 </template>

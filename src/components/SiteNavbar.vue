@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import FolderIcon from "./icons/FolderIcon.vue";
+import GearIcon from "./icons/GearIcon.vue";
 
-defineProps<{
-    assetsOpen: boolean;
-}>();
+defineProps<{ assetsOpen: boolean; }>();
 
 const emit = defineEmits<{
     assets: [];
+    settings: [];
 }>();
 
 function refreshSite() {
@@ -40,6 +40,16 @@ function refreshSite() {
                 >
                     <FolderIcon class="size-5" aria-hidden="true" focusable="false" />
                     <span class="hidden sm:inline">Assets</span>
+                </button>
+                <button
+                    type="button"
+                    aria-label="Settings"
+                    aria-haspopup="dialog"
+                    class="flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-2 text-sm text-muted transition-colors hover:bg-hover hover:text-white focus-visible:outline-2 focus-visible:outline-focus sm:px-3"
+                    @click="emit('settings')"
+                >
+                    <GearIcon class="size-5 shrink-0" aria-hidden="true" focusable="false" />
+                    <span class="hidden sm:inline">Settings</span>
                 </button>
             </div>
         </nav>
