@@ -4,12 +4,20 @@ import type { SceneInteractions, SceneLayers } from "@/spine/sceneInteraction";
 import type { VoicePlayer } from "@/audio/voicePlayer";
 import type { PanZoom } from "@/spine/panZoom";
 import type { CharacterReactions } from "@/spine/characterReactions";
+import type { HotspotMode } from "@/types/viewer";
+import type { SceneSpine, SlotLayers } from "@/spine/slotLayers";
+import type { SlotLayerGroup, SlotPick } from "@/types/layers";
+import type { FederatedPointerEvent } from "pixi.js";
+import { hotspotModes } from "@/types/viewer";
 
 import MinusIcon from "./icons/MinusIcon.vue";
 import PlusIcon from "./icons/PlusIcon.vue";
 import FullscreenIcon from "./icons/FullscreenIcon.vue";
+import PickIcon from "./icons/PickIcon.vue";
 import SceneActionMenu from "./SceneActionMenu.vue";
 import AudioControls from "./AudioControls.vue";
+import LayerControls from "./LayerControls.vue";
+import SlotPickMenu from "./SlotPickMenu.vue";
 
 import { fetchJson } from "@/data/fetchData";
 import { loadSkeleton } from "@/spine/loadSkeleton";
@@ -19,6 +27,7 @@ import { lineText } from "@/data/localizedText";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { createPanZoom, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from "@/spine/panZoom";
 import { createCharacterReactions } from "@/spine/characterReactions";
+import { createSlotLayers } from "@/spine/slotLayers";
 import { Application, Container, Graphics, Rectangle } from "pixi.js";
 import { Spine } from "@pixi-spine/runtime-3.8";
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch, computed } from "vue";
@@ -29,17 +38,10 @@ const props = defineProps<{
     stage: Stage;
 }>();
 
-type HotspotMode = "hidden" | "action" | "always";
-
 const LAYER_ORDER: LayerName[] = ["background", "role", "foreground"];
 const FALLBACK_ANIMATION = "idle";
 const HOTSPOT_COLOR = 0xffd166;
 const CHIP_CLASS = "flex min-h-9 items-center gap-2 rounded-lg border border-line bg-control/95 px-3 text-sm text-muted shadow-lg shadow-black/40 backdrop-blur";
-const HOTSPOT_MODES: Array<{ id: HotspotMode; label: string }> = [
-    { id: "hidden", label: "Hidden" },
-    { id: "action", label: "On action" },
-    { id: "always", label: "Always" }
-];
 
 const host = ref<HTMLDivElement>();
 const animations = ref<string[]>([]);
@@ -51,9 +53,8 @@ const menuEntries = shallowRef<ActionMenuEntry[]>([]);
 const menuGroup = ref(1);
 const playingEntry = ref<number | null>(null);
 const currentState = ref("");
-const { textLanguage, audioVolume, audioCaptions } = storeToRefs(useSettingsStore());
+const { textLanguage, audioVolume, audioCaptions, hotspotMode } = storeToRefs(useSettingsStore());
 const currentLine = shallowRef<ActorLine | null>(null);
-const hotspotMode = ref<HotspotMode>("action");
 const showMenu = ref(true);
 const hasVoice = ref(false);
 const zoom = ref(1);
@@ -62,10 +63,17 @@ const fullscreen = ref(false);
 const fullscreenSupported = document.fullscreenEnabled;
 const fullscreenMessage = ref("");
 const characterReactions = shallowRef<CharacterReactions | null>(null);
+const layerGroups = shallowRef<SlotLayerGroup[]>([]);
+const pickMode = ref(false);
+const picks = shallowRef<SlotPick[]>([]);
+const pickOpen = ref(false);
+const pickPosition = ref({ x: 0, y: 0 });
 
 const hotspotOutlines = new Map<number, Graphics>();
 const stateGroups = new Map<string, number>();
 const fittedFrame = { x: 0, y: 0 };
+const skeletonNames = new Map<Spine, string>();
+const pickOutline = new Graphics();
 
 let app: Application | undefined;
 let highlightedRegion: number | null = null;
@@ -73,6 +81,8 @@ let voice: VoicePlayer | null = null;
 let viewRoot: Container | undefined;
 let panZoom: PanZoom | null = null;
 let fitScale = 1;
+let slotLayers: SlotLayers | null = null;
+let frameMask: Graphics | undefined;
 
 interface ResolvedLayer {
     prefab: PrefabNode;
@@ -81,7 +91,13 @@ interface ResolvedLayer {
 }
 
 const subtitle = computed(() => lineText(currentLine.value, textLanguage.value));
-const hotspotModes = computed(() => scene.value ? HOTSPOT_MODES : HOTSPOT_MODES.filter((mode) => mode.id !== "action"));
+const availableHotspotModes = computed(() => scene.value ? hotspotModes : hotspotModes.filter((mode) => mode.id !== "action"));
+const hotspotChoice = computed({
+    get: () => !scene.value && hotspotMode.value === "action" ? "hidden" : hotspotMode.value,
+    set: (mode: HotspotMode) => {
+        hotspotMode.value = mode;
+    }
+});
 
 function resolveLayer(skin: SkinRecord, home: HomeRecord | null, layer: LayerName): ResolvedLayer | null {
     if (layer === "role")
@@ -126,6 +142,7 @@ async function buildNode(node: PrefabNode, isRoot: boolean, animation: string, s
         const { index, skeletonData } = await loadSkeleton(node.spine.skeleton);
         const spine = new Spine(skeletonData);
 
+        skeletonNames.set(spine, index.name);
         spine.scale.set(index.scale);
         spine.stateData.defaultMix = index.defaultMix;
 
@@ -189,6 +206,7 @@ async function build() {
     const stage = props.stage;
     const world = new Container();
     const layerSpines: SceneLayers = {};
+    const sceneSpines: SceneSpine[] = [];
 
     for (const layer of LAYER_ORDER)
     {
@@ -203,6 +221,9 @@ async function build() {
         container.position.set(root.x + resolved.placement.x * root.scale, -(root.y + resolved.placement.y * root.scale));
         container.scale.set(placementScale(resolved.placement, resolved.mirrorable) * root.scale);
         world.addChild(container);
+
+        for (const spine of spines)
+            sceneSpines.push({ layer, name: skeletonNames.get(spine) ?? layer, spine });
 
         const mainSpine = spines[0];
         if (mainSpine)
@@ -232,16 +253,17 @@ async function build() {
     else if (role.value)
     {
         characterReactions.value = createCharacterReactions(skin, role.value);
-
-        if (hotspotMode.value === "action")
-            hotspotMode.value = "hidden";
     }
 
     if (interactions || characterReactions.value)
+    {
         world.addChild(buildHotspots(skin, stage.roots.role, stage.frame));
+        refreshHotspots();
+    }
 
     const [frameWidth, frameHeight] = stage.frame;
     const screenMask = new Graphics();
+    frameMask = screenMask;
 
     world.addChild(screenMask);
     world.mask = screenMask;
@@ -266,6 +288,12 @@ async function build() {
     app!.renderer.on("resize", fit);
     fit();
     app!.stage.addChild(world);
+
+    slotLayers = createSlotLayers(sceneSpines);
+    layerGroups.value = slotLayers.groups();
+
+    app!.stage.addChild(pickOutline);
+    app!.ticker.add(updatePickOutline);
 }
 
 
@@ -335,6 +363,8 @@ function syncMenu(state: string) {
 }
 
 function onTap(region: number) {
+    if (pickMode.value)
+        return;
     if (panZoom?.dragged)
         return;
 
@@ -400,6 +430,48 @@ function onFullscreenChange() {
     fullscreenMessage.value = "";
 }
 
+function refreshLayers() {
+    layerGroups.value = slotLayers?.groups() ?? [];
+}
+
+function setSlotHidden(id: string, hidden: boolean) {
+    slotLayers?.setHidden(id, hidden);
+    refreshLayers();
+}
+
+function showAllSlots() {
+    slotLayers?.reset();
+    refreshLayers();
+}
+
+function closePick() {
+    pickOpen.value = false;
+    picks.value = [];
+}
+
+function onPickToggle(id: string, hidden: boolean) {
+    setSlotHidden(id, hidden);
+    closePick();
+}
+
+function onStageTap(event: FederatedPointerEvent) {
+    if (!pickMode.value || panZoom?.dragged || !slotLayers)
+        return;
+
+    const { x, y } = event.global;
+
+    picks.value = frameMask?.getBounds().contains(x, y) ? slotLayers.pick({ x, y }) : [];
+    pickPosition.value = { x, y };
+    pickOpen.value = true;
+}
+
+function updatePickOutline() {
+    const target = picks.value.find((pick) => !pick.hidden);
+
+    if (!target || !slotLayers?.drawOutline(target.id, pickOutline))
+        pickOutline.clear();
+}
+
 watch(selected, (name) => {
     if (name && role.value && !scene.value)
         role.value.state.setAnimation(0, name, true);
@@ -407,6 +479,13 @@ watch(selected, (name) => {
 
 watch(hotspotMode, refreshHotspots);
 watch(audioVolume, (volume) => voice?.setVolume(volume));
+
+watch(pickMode, (enabled) => {
+    closePick();
+
+    for (const hotspot of hotspotOutlines.values())
+        hotspot.cursor = enabled ? "crosshair" : "pointer";
+});
 
 onMounted(async () => {
     document.addEventListener("fullscreenchange", onFullscreenChange);
@@ -418,6 +497,10 @@ onMounted(async () => {
         autoDensity: true,
         resolution: window.devicePixelRatio
     });
+
+    app.stage.eventMode = "static";
+    app.stage.hitArea = app.screen;
+    app.stage.on("pointertap", onStageTap);
 
     const canvas = app.view as HTMLCanvasElement;
 
@@ -447,92 +530,121 @@ onBeforeUnmount(() => {
         <div
             ref="host"
             class="absolute inset-0 touch-none"
-            :class="{ 'cursor-grab active:cursor-grabbing': zoom > 1 }"
+            :class="pickMode ? 'cursor-crosshair' : { 'cursor-grab active:cursor-grabbing': zoom > 1 }"
         ></div>
 
-        <div class="absolute top-3 left-3 flex flex-wrap items-center gap-2">
-            <select
-                v-if="!scene"
-                v-model="selected"
-                :class="CHIP_CLASS"
-                class="text-white focus:border-focus focus:outline-none"
-                :disabled="!animations.length"
-            >
-                <option v-for="name in animations" :key="name" :value="name">{{ name }}</option>
-            </select>
-            <template v-if="scene || characterReactions">
-                <label :class="CHIP_CLASS">
-                    Hotspots
-                    <select
-                        v-model="hotspotMode"
-                        class="cursor-pointer rounded bg-control text-white focus-visible:outline-2 focus-visible:outline-focus"
-                    >
-                        <option v-for="mode in hotspotModes" :key="mode.id" :value="mode.id">{{ mode.label }}</option>
-                    </select>
-                </label>
-                <label
-                    v-if="menuEntries.length"
+        <div class="pointer-events-none absolute inset-3 flex flex-col items-end gap-2 sm:flex-row sm:items-start sm:justify-between">
+            <div class="pointer-events-auto z-10 flex min-w-0 flex-wrap items-center gap-2 self-start">
+                <select
+                    v-if="!scene"
+                    v-model="selected"
                     :class="CHIP_CLASS"
-                    class="cursor-pointer hover:bg-hover"
+                    class="text-white focus:border-focus focus:outline-none"
+                    :disabled="!animations.length"
                 >
-                    <input v-model="showMenu" type="checkbox" class="size-4">
-                    Show actions
-                </label>
-                <AudioControls
-                    v-model:volume="audioVolume"
-                    v-model:captions="audioCaptions"
-                    :voice="hasVoice"
+                    <option v-for="name in animations" :key="name" :value="name">{{ name }}</option>
+                </select>
+                <template v-if="scene || characterReactions">
+                    <label :class="CHIP_CLASS">
+                        Hotspots
+                        <select
+                            v-model="hotspotChoice"
+                            class="cursor-pointer rounded bg-control text-white focus-visible:outline-2 focus-visible:outline-focus"
+                        >
+                            <option v-for="mode in availableHotspotModes" :key="mode.id" :value="mode.id">{{ mode.label }}</option>
+                        </select>
+                    </label>
+                    <label
+                        v-if="menuEntries.length"
+                        :class="CHIP_CLASS"
+                        class="cursor-pointer hover:bg-hover"
+                    >
+                        <input v-model="showMenu" type="checkbox" class="size-4">
+                        Show actions
+                    </label>
+                    <AudioControls
+                        v-model:volume="audioVolume"
+                        v-model:captions="audioCaptions"
+                        :voice="hasVoice"
+                    />
+                </template>
+                <div
+                    :class="CHIP_CLASS"
+                    class="gap-0 px-1"
+                    title="Drag to pan, scroll or pinch to zoom"
+                >
+                    <button
+                        type="button"
+                        aria-label="Zoom out"
+                        class="hidden size-7 items-center justify-center rounded hover:bg-hover hover:text-white focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40 disabled:hover:bg-transparent sm:flex"
+                        :disabled="zoom <= MIN_ZOOM"
+                        @click="zoomStep(-1)"
+                    >
+                        <MinusIcon class="size-4" aria-hidden="true" focusable="false" />
+                    </button>
+                    <button
+                        type="button"
+                        aria-label="Reset view"
+                        class="h-7 min-w-14 rounded px-1 tabular-nums hover:bg-hover hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
+                        @click="resetView"
+                    >{{ Math.round(zoom * 100) }}%</button>
+                    <button
+                        type="button"
+                        aria-label="Zoom in"
+                        class="hidden size-7 items-center justify-center rounded hover:bg-hover hover:text-white focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40 disabled:hover:bg-transparent sm:flex"
+                        :disabled="zoom >= MAX_ZOOM"
+                        @click="zoomStep(1)"
+                    >
+                        <PlusIcon class="size-4" aria-hidden="true" focusable="false" />
+                    </button>
+                </div>
+                <LayerControls
+                    v-if="layerGroups.length"
+                    :groups="layerGroups"
+                    @toggle="setSlotHidden"
+                    @reset="showAllSlots"
                 />
-            </template>
-            <div
-                :class="CHIP_CLASS"
-                class="gap-0 px-1"
-                title="Drag to pan, scroll or pinch to zoom"
-            >
                 <button
+                    v-if="layerGroups.length"
                     type="button"
-                    aria-label="Zoom out"
-                    class="flex size-7 items-center justify-center rounded hover:bg-hover hover:text-white focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40 disabled:hover:bg-transparent"
-                    :disabled="zoom <= MIN_ZOOM"
-                    @click="zoomStep(-1)"
+                    aria-label="Pick layers"
+                    :aria-pressed="pickMode"
+                    :title="pickMode ? 'Stop picking layers' : 'Pick a layer by tapping it'"
+                    :class="pickMode ? 'bg-selected text-white' : 'bg-control/95 text-muted'"
+                    class="grid size-9 place-items-center rounded-lg border border-line shadow-lg shadow-black/40 backdrop-blur hover:bg-hover hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
+                    @click="pickMode = !pickMode"
                 >
-                    <MinusIcon class="size-4" aria-hidden="true" focusable="false" />
+                    <PickIcon class="size-5" aria-hidden="true" focusable="false" />
                 </button>
                 <button
+                    v-if="fullscreenSupported"
                     type="button"
-                    aria-label="Reset view"
-                    class="h-7 min-w-14 rounded px-1 tabular-nums hover:bg-hover hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
-                    @click="resetView"
-                >{{ Math.round(zoom * 100) }}%</button>
-                <button
-                    type="button"
-                    aria-label="Zoom in"
-                    class="flex size-7 items-center justify-center rounded hover:bg-hover hover:text-white focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40 disabled:hover:bg-transparent"
-                    :disabled="zoom >= MAX_ZOOM"
-                    @click="zoomStep(1)"
+                    :aria-label="fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'"
+                    :title="fullscreen ? 'Exit fullscreen' : 'Fullscreen'"
+                    class="grid size-9 place-items-center rounded-lg border border-line bg-control/95 text-muted shadow-lg shadow-black/40 backdrop-blur hover:bg-hover hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
+                    @click="toggleFullscreen"
                 >
-                    <PlusIcon class="size-4" aria-hidden="true" focusable="false" />
+                    <FullscreenIcon :fullscreen="fullscreen" class="size-5" aria-hidden="true" focusable="false" />
                 </button>
             </div>
-            <button
-                v-if="fullscreenSupported"
-                type="button"
-                :aria-label="fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'"
-                :title="fullscreen ? 'Exit fullscreen' : 'Fullscreen'"
-                class="grid size-9 place-items-center rounded-lg border border-line bg-control/95 text-muted shadow-lg shadow-black/40 backdrop-blur hover:bg-hover hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
-                @click="toggleFullscreen"
-            >
-                <FullscreenIcon :fullscreen="fullscreen" class="size-5" aria-hidden="true" focusable="false" />
-            </button>
+
+            <SceneActionMenu
+                v-if="scene && menuEntries.length && showMenu"
+                class="pointer-events-auto min-h-0 max-h-[45%] sm:max-h-[70%] sm:shrink-0"
+                :entries="menuEntries"
+                :group="menuGroup"
+                :playing-id="playingEntry"
+                @play="playMenuEntry"
+            />
         </div>
 
-        <SceneActionMenu
-            v-if="scene && menuEntries.length && showMenu"
-            class="absolute top-4 right-4 max-h-[70%]"
-            :entries="menuEntries"
-            :group="menuGroup"
-            :playing-id="playingEntry"
-            @play="playMenuEntry"
+        <SlotPickMenu
+            v-if="pickOpen"
+            :picks="picks"
+            :x="pickPosition.x"
+            :y="pickPosition.y"
+            @toggle="onPickToggle"
+            @close="closePick"
         />
 
         <p

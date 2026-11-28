@@ -1,5 +1,7 @@
 import type { TextLanguage } from "@/types/localization";
+import type { HotspotMode } from "@/types/viewer";
 import { isTextLanguage } from "@/types/localization";
+import { isHotspotMode } from "@/types/viewer";
 
 import { acceptHMRUpdate, defineStore } from "pinia";
 import { ref, watch } from "vue";
@@ -7,6 +9,7 @@ import { ref, watch } from "vue";
 const textLanguageKey = "hazerevviewer:text-language";
 const audioVolumeKey = "hazerevviewer:audio-volume";
 const audioCaptionsKey = "hazerevviewer:audio-captions";
+const hotspotModeKey = "hazerevviewer:hotspot-mode";
 
 export const useSettingsStore = defineStore("settings", () => {
     const memory = new Map<string, string>();
@@ -14,10 +17,12 @@ export const useSettingsStore = defineStore("settings", () => {
     const storedVolume = readStored(audioVolumeKey);
     const parsedVolume = storedVolume === null ? 1 : Number(storedVolume);
     const initialVolume = Number.isFinite(parsedVolume) ? Math.max(0, Math.min(1, parsedVolume)) : 1;
+    const storedHotspotMode = readStored(hotspotModeKey);
 
-    const textLanguage = ref<TextLanguage>(isTextLanguage(storedLanguage) ? storedLanguage : "zh-Hant");
+    const textLanguage = ref<TextLanguage>(isTextLanguage(storedLanguage) ? storedLanguage : "en");
     const audioVolume = ref(initialVolume);
     const audioCaptions = ref(readStored(audioCaptionsKey) !== "false");
+    const hotspotMode = ref<HotspotMode>(isHotspotMode(storedHotspotMode) ? storedHotspotMode : "action");
 
     watch(textLanguage, (value) => writeStored(textLanguageKey, value), {
         immediate: true,
@@ -28,6 +33,11 @@ export const useSettingsStore = defineStore("settings", () => {
         writeStored(audioVolumeKey, String(volume));
         writeStored(audioCaptionsKey, String(captions));
     }, { immediate: true, flush: "sync" });
+
+    watch(hotspotMode, (value) => writeStored(hotspotModeKey, value), {
+        immediate: true,
+        flush: "sync"
+    });
 
     function readStored(key: string): string | null {
         try
@@ -53,7 +63,8 @@ export const useSettingsStore = defineStore("settings", () => {
     return {
         textLanguage,
         audioVolume,
-        audioCaptions
+        audioCaptions,
+        hotspotMode
     };
 });
 

@@ -75,8 +75,8 @@ onMounted(async () => {
                 @artwork="artwork = $event"
             />
 
-            <section class="flex min-h-0 min-w-0 flex-1 flex-col p-3 lg:p-5">
-                <div class="min-w-0 shrink-0">
+            <section class="flex min-h-0 min-w-0 flex-1 flex-col p-3 lg:p-5 [@media(max-height:480px)]:p-2">
+                <div class="min-w-0 shrink-0 [@media(max-height:480px)]:hidden">
                     <h1 class="truncate text-xl font-bold lg:text-2xl">
                         {{ selectedItem?.name ?? "HazeRevViewer — Haze Reverb Viewer" }}
                     </h1>
@@ -88,14 +88,14 @@ onMounted(async () => {
                 <SpineCanvas
                     v-if="selectedItem && data"
                     :key="selectedItem.id"
-                    class="mt-3 min-h-0 flex-1 overflow-hidden rounded-xl border border-line bg-stage lg:mt-5"
+                    class="mt-3 min-h-0 flex-1 overflow-hidden rounded-xl border border-line bg-stage lg:mt-5 [@media(max-height:480px)]:mt-0"
                     :skin-id="selectedItem.skinId"
                     :stage="data.stages.home"
                 />
                 <div
                     v-else
                     role="status"
-                    class="mt-3 grid min-h-0 flex-1 place-items-center rounded-xl border border-line bg-stage p-6 text-center text-muted lg:mt-5"
+                    class="mt-3 grid min-h-0 flex-1 place-items-center rounded-xl border border-line bg-stage p-6 text-center text-muted lg:mt-5 [@media(max-height:480px)]:mt-0"
                 >
                     <p v-if="loading">Loading catalog...</p>
                     <p v-else-if="errorMessage" class="text-red-300">

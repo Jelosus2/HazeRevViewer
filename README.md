@@ -1,42 +1,51 @@
-# web-scaffold
+# HazeRevViewer
 
-This template should help get you started developing with Vue 3 in Vite.
+An unofficial, browser-based viewer for **Haze Reverb** characters, skins and interactive scenes.
 
-## Recommended IDE Setup
+Explore the game's animated artwork and interactions through a responsive interface with voice lines, captions and English text*.
 
-[VS Code](https://code.visualstudio.com/) + [Vue (Official)](https://marketplace.visualstudio.com/items?itemName=Vue.volar) (and disable Vetur).
+[Open the viewer](https://hazerevviewer.jelosus1.dev/) · [Report a bug](https://github.com/Jelosus2/HazeRevViewer/issues) · [Ko-fi](https://ko-fi.com/jelosus1) · [Patreon](https://www.patreon.com/cw/jelosus1)
 
-## Recommended Browser Setup
+## Features
 
-- Chromium-based browsers (Chrome, Edge, Brave, etc.):
-  - [Vue.js devtools](https://chromewebstore.google.com/detail/vuejs-devtools/nhdogjmejiglipccpnnnanhbledajbpd)
-  - [Turn on Custom Object Formatter in Chrome DevTools](http://bit.ly/object-formatters)
-- Firefox:
-  - [Vue.js devtools](https://addons.mozilla.org/en-US/firefox/addon/vue-js-devtools/)
-  - [Turn on Custom Object Formatter in Firefox DevTools](https://fxdx.dev/firefox-devtools-custom-object-formatters/)
+- Browse characters, skins and scenes with artwork previews and search.
+- Tap characters to play their touch reactions and voice lines.
+- Play interactive scenes, with their tap areas, states and action menu.
+- Listen to voice lines with captions.
+- Show interaction areas always, only for the selected action, or never.
+- Hide individual layers of a model from the layer list, or pick one by tapping it.
+- Adjust volume, toggle captions, zoom, pan and go fullscreen.
+- Switch game text between English and the original Chinese.
 
-## Type Support for `.vue` Imports in TS
+## Using the viewer
 
-TypeScript cannot handle type information for `.vue` imports by default, so we replace the `tsc` CLI with `vue-tsc` for type checking. In editors, we need [Volar](https://marketplace.visualstudio.com/items?itemName=Vue.volar) to make the TypeScript language service aware of `.vue` types.
+1. Choose **Characters** or **Scenes** and select an asset.
+2. Click or tap the artwork to trigger its reactions. In scenes, use the **Actions** menu to play an action directly.
+3. Use the **Hotspots** option to show where you can tap.
+4. Use the canvas controls to adjust audio, captions, zoom, panning or fullscreen.
+5. Open **Layers** to hide parts of the model, or turn on layer picking and tap a part to hide or show it.
+6. Open **Settings** to change the game-text language.
 
-## Customize configuration
+\* English comes from the game's official English release where it exists. Text that the English release doesn't have yet is translated from the Chinese with AI and marked as an AI translation in the viewer, so it may contain inaccuracies. Voices are in Japanese. The viewer interface is in English.
 
-See [Vite Configuration Reference](https://vite.dev/config/).
+## Reporting bugs
 
-## Project Setup
+Please [open an issue](https://github.com/Jelosus2/HazeRevViewer/issues) and include:
 
-```sh
-pnpm install
-```
+- Your browser, operating system and device.
+- The asset name and ID.
+- Steps to reproduce the problem.
+- Expected and actual behavior.
+- A screenshot, recording or console error if useful.
 
-### Compile and Hot-Reload for Development
+For audio or caption problems, also mention the interaction and the selected text language.
 
-```sh
-pnpm dev
-```
+## Support
 
-### Type-Check, Compile and Minify for Production
+If you enjoy the viewer, you can support its development through [Ko-fi](https://ko-fi.com/jelosus1) or [Patreon](https://www.patreon.com/cw/jelosus1).
 
-```sh
-pnpm build
-```
+## Disclaimer
+
+HazeRevViewer is an unofficial fan project. It is not affiliated with or endorsed by the game's developer or publisher.
+
+Game artwork, audio, characters and trademarks belong to their respective owners. AI translations provided by this project are unofficial.
