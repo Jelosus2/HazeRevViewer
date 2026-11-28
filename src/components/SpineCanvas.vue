@@ -3,6 +3,7 @@ import type { ActionMenuEntry, ActorLine, HomeRecord, LayerName, Placement, Pref
 import type { SceneInteractions, SceneLayers } from "@/spine/sceneInteraction";
 import type { VoicePlayer } from "@/audio/voicePlayer";
 import type { PanZoom } from "@/spine/panZoom";
+import type { CharacterReactions } from "@/spine/characterReactions";
 
 import MinusIcon from "./icons/MinusIcon.vue";
 import PlusIcon from "./icons/PlusIcon.vue";
@@ -17,6 +18,7 @@ import { createVoicePlayer } from "@/audio/voicePlayer";
 import { lineText } from "@/data/localizedText";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { createPanZoom, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from "@/spine/panZoom";
+import { createCharacterReactions } from "@/spine/characterReactions";
 import { Application, Container, Graphics, Rectangle } from "pixi.js";
 import { Spine } from "@pixi-spine/runtime-3.8";
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch, computed } from "vue";
@@ -59,6 +61,7 @@ const stageRoot = ref<HTMLDivElement>();
 const fullscreen = ref(false);
 const fullscreenSupported = document.fullscreenEnabled;
 const fullscreenMessage = ref("");
+const characterReactions = shallowRef<CharacterReactions | null>(null);
 
 const hotspotOutlines = new Map<number, Graphics>();
 const stateGroups = new Map<string, number>();
@@ -78,6 +81,7 @@ interface ResolvedLayer {
 }
 
 const subtitle = computed(() => lineText(currentLine.value, textLanguage.value));
+const hotspotModes = computed(() => scene.value ? HOTSPOT_MODES : HOTSPOT_MODES.filter((mode) => mode.id !== "action"));
 
 function resolveLayer(skin: SkinRecord, home: HomeRecord | null, layer: LayerName): ResolvedLayer | null {
     if (layer === "role")
@@ -224,8 +228,17 @@ async function build() {
         menuEntries.value = skin.actionMenu;
 
         syncMenu(currentState.value);
-        world.addChild(buildHotspots(skin, stage.roots.role, stage.frame));
     }
+    else if (role.value)
+    {
+        characterReactions.value = createCharacterReactions(skin, role.value);
+
+        if (hotspotMode.value === "action")
+            hotspotMode.value = "hidden";
+    }
+
+    if (interactions || characterReactions.value)
+        world.addChild(buildHotspots(skin, stage.roots.role, stage.frame));
 
     const [frameWidth, frameHeight] = stage.frame;
     const screenMask = new Graphics();
@@ -324,6 +337,15 @@ function syncMenu(state: string) {
 function onTap(region: number) {
     if (panZoom?.dragged)
         return;
+
+    if (characterReactions.value)
+    {
+        const line = characterReactions.value.tap(region);
+        if (line)
+            showLine(line);
+
+        return;
+    }
 
     const reaction = scene.value?.tap(region);
     if (!reaction)
@@ -438,14 +460,14 @@ onBeforeUnmount(() => {
             >
                 <option v-for="name in animations" :key="name" :value="name">{{ name }}</option>
             </select>
-            <template v-else>
+            <template v-if="scene || characterReactions">
                 <label :class="CHIP_CLASS">
                     Hotspots
                     <select
                         v-model="hotspotMode"
                         class="cursor-pointer rounded bg-control text-white focus-visible:outline-2 focus-visible:outline-focus"
                     >
-                        <option v-for="mode in HOTSPOT_MODES" :key="mode.id" :value="mode.id">{{ mode.label }}</option>
+                        <option v-for="mode in hotspotModes" :key="mode.id" :value="mode.id">{{ mode.label }}</option>
                     </select>
                 </label>
                 <label

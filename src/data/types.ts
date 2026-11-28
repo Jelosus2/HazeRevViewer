@@ -146,6 +146,10 @@ export interface ActorLine {
     audioCue: string | null;
     textEnglish?: string | null;
     textEnglishSource?: TextSource | null;
+    readType?: number | null;
+    interactionType?: number | null;
+    condition?: string | null;
+    animation?: string | null;
 }
 
 export interface Hotspot {

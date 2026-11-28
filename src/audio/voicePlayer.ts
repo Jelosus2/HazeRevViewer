@@ -33,6 +33,8 @@ export function createVoicePlayer(audio: SkinAudio): VoicePlayer {
             .then((data) => context.decodeAudioData(data));
 
         buffers.set(index, buffer);
+        buffer.catch(() => buffers.delete(index));
+
         return buffer;
     }
 
@@ -79,6 +81,9 @@ export function createVoicePlayer(audio: SkinAudio): VoicePlayer {
 
         current = source;
     }
+
+    for (let index = 0; index < audio.parts.length; index++)
+        void loadPart(index).catch(() => {});
 
     return {
         play,
