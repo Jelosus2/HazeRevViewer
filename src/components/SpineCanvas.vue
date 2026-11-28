@@ -2,8 +2,13 @@
 import type { ActionMenuEntry, ActorLine, HomeRecord, LayerName, Placement, PrefabNode, SkinRecord, Stage, StageRoot } from "@/data/types";
 import type { SceneInteractions, SceneLayers } from "@/spine/sceneInteraction";
 import type { VoicePlayer } from "@/audio/voicePlayer";
+import type { PanZoom } from "@/spine/panZoom";
 
+import MinusIcon from "./icons/MinusIcon.vue";
+import PlusIcon from "./icons/PlusIcon.vue";
+import FullscreenIcon from "./icons/FullscreenIcon.vue";
 import SceneActionMenu from "./SceneActionMenu.vue";
+import AudioControls from "./AudioControls.vue";
 
 import { fetchJson } from "@/data/fetchData";
 import { loadSkeleton } from "@/spine/loadSkeleton";
@@ -11,6 +16,7 @@ import { createSceneInteractions } from "@/spine/sceneInteraction";
 import { createVoicePlayer } from "@/audio/voicePlayer";
 import { lineText } from "@/data/localizedText";
 import { useSettingsStore } from "@/stores/settingsStore";
+import { createPanZoom, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from "@/spine/panZoom";
 import { Application, Container, Graphics, Rectangle } from "pixi.js";
 import { Spine } from "@pixi-spine/runtime-3.8";
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch, computed } from "vue";
@@ -21,9 +27,17 @@ const props = defineProps<{
     stage: Stage;
 }>();
 
+type HotspotMode = "hidden" | "action" | "always";
+
 const LAYER_ORDER: LayerName[] = ["background", "role", "foreground"];
 const FALLBACK_ANIMATION = "idle";
 const HOTSPOT_COLOR = 0xffd166;
+const CHIP_CLASS = "flex min-h-9 items-center gap-2 rounded-lg border border-line bg-control/95 px-3 text-sm text-muted shadow-lg shadow-black/40 backdrop-blur";
+const HOTSPOT_MODES: Array<{ id: HotspotMode; label: string }> = [
+    { id: "hidden", label: "Hidden" },
+    { id: "action", label: "On action" },
+    { id: "always", label: "Always" }
+];
 
 const host = ref<HTMLDivElement>();
 const animations = ref<string[]>([]);
@@ -35,19 +49,27 @@ const menuEntries = shallowRef<ActionMenuEntry[]>([]);
 const menuGroup = ref(1);
 const playingEntry = ref<number | null>(null);
 const currentState = ref("");
-const { textLanguage } = storeToRefs(useSettingsStore());
+const { textLanguage, audioVolume, audioCaptions } = storeToRefs(useSettingsStore());
 const currentLine = shallowRef<ActorLine | null>(null);
-const showHotspots = ref(false);
+const hotspotMode = ref<HotspotMode>("action");
 const showMenu = ref(true);
-const voiceEnabled = ref(true);
 const hasVoice = ref(false);
+const zoom = ref(1);
+const stageRoot = ref<HTMLDivElement>();
+const fullscreen = ref(false);
+const fullscreenSupported = document.fullscreenEnabled;
+const fullscreenMessage = ref("");
 
 const hotspotOutlines = new Map<number, Graphics>();
 const stateGroups = new Map<string, number>();
+const fittedFrame = { x: 0, y: 0 };
 
 let app: Application | undefined;
 let highlightedRegion: number | null = null;
 let voice: VoicePlayer | null = null;
+let viewRoot: Container | undefined;
+let panZoom: PanZoom | null = null;
+let fitScale = 1;
 
 interface ResolvedLayer {
     prefab: PrefabNode;
@@ -155,7 +177,7 @@ async function build() {
         hasVoice.value = true;
 
         voice = createVoicePlayer(skin.audio);
-        voice.setVolume(voiceEnabled.value ? 1 : 0);
+        voice.setVolume(audioVolume.value);
     }
 
     const needsHome = skin.fallback.home !== null && (skin.fallback.background || skin.fallback.foreground);
@@ -215,13 +237,18 @@ async function build() {
         const { width, height } = app!.screen;
         const visibleWidth = Math.min(Math.max(frameHeight * width / height, frameHeight * 2), frameWidth);
 
-        world.scale.set(Math.min(width / visibleWidth, height / frameHeight));
-        world.position.set(width / 2, height / 2);
+        fitScale = Math.min(width / visibleWidth, height / frameHeight);
+        fittedFrame.x = visibleWidth * fitScale;
+        fittedFrame.y = frameHeight * fitScale;
+
         screenMask.clear()
             .beginFill(0xffffff)
             .drawRect(-visibleWidth / 2, -frameHeight / 2, visibleWidth, frameHeight)
             .endFill();
+        panZoom?.clamp();
     };
+
+    viewRoot = world;
 
     app!.renderer.on("resize", fit);
     fit();
@@ -230,8 +257,10 @@ async function build() {
 
 
 function refreshHotspots() {
+    const mode = hotspotMode.value;
+
     for (const [region, outline] of hotspotOutlines)
-        outline.alpha = showHotspots.value || region === highlightedRegion ? 1 : 0;
+        outline.alpha = mode === "always" || (mode === "action" && region === highlightedRegion) ? 1 : 0;
 }
 
 function createHotspot(region: number, area: Rectangle): Graphics {
@@ -293,13 +322,60 @@ function syncMenu(state: string) {
 }
 
 function onTap(region: number) {
+    if (panZoom?.dragged)
+        return;
+
     const reaction = scene.value?.tap(region);
     if (!reaction)
         return;
 
     currentState.value = reaction.state;
+
     syncMenu(reaction.state);
     showLine(reaction.line);
+}
+
+function applyView() {
+    if (!app || !viewRoot || !panZoom)
+        return;
+
+    const { width, height } = app.screen;
+
+    viewRoot.scale.set(fitScale * panZoom.zoom);
+    viewRoot.position.set(width / 2 + panZoom.x, height / 2 + panZoom.y);
+
+    zoom.value = panZoom.zoom;
+}
+
+function zoomStep(direction: 1 | -1) {
+    panZoom?.zoomBy(direction > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
+}
+
+function resetView() {
+    panZoom?.reset();
+}
+
+async function toggleFullscreen() {
+    const root = stageRoot.value;
+    if (!root)
+        return;
+
+    try
+    {
+        if (document.fullscreenElement === root)
+            await document.exitFullscreen();
+        else
+            await root.requestFullscreen();
+    }
+    catch
+    {
+        fullscreenMessage.value = "Fullscreen is unavailable in this browser.";
+    }
+}
+
+function onFullscreenChange() {
+    fullscreen.value = document.fullscreenElement === stageRoot.value;
+    fullscreenMessage.value = "";
 }
 
 watch(selected, (name) => {
@@ -307,10 +383,12 @@ watch(selected, (name) => {
         role.value.state.setAnimation(0, name, true);
 });
 
-watch(showHotspots, refreshHotspots);
-watch(voiceEnabled, (enabled) => voice?.setVolume(enabled ? 1 : 0));
+watch(hotspotMode, refreshHotspots);
+watch(audioVolume, (volume) => voice?.setVolume(volume));
 
 onMounted(async () => {
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+
     app = new Application({
         resizeTo: host.value,
         backgroundAlpha: 0,
@@ -319,7 +397,10 @@ onMounted(async () => {
         resolution: window.devicePixelRatio
     });
 
-    host.value!.appendChild(app.view as HTMLCanvasElement);
+    const canvas = app.view as HTMLCanvasElement;
+
+    host.value!.appendChild(canvas);
+    panZoom = createPanZoom(canvas, () => fittedFrame, applyView);
 
     try
     {
@@ -332,45 +413,95 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+    document.removeEventListener("fullscreenchange", onFullscreenChange);
+    panZoom?.dispose();
     voice?.dispose();
     app?.destroy(true, { children: true });
 });
 </script>
 
 <template>
-    <div class="relative">
-        <div ref="host" class="absolute inset-0"></div>
+    <div ref="stageRoot" class="canvas-stage relative">
+        <div
+            ref="host"
+            class="absolute inset-0 touch-none"
+            :class="{ 'cursor-grab active:cursor-grabbing': zoom > 1 }"
+        ></div>
 
-        <div class="absolute top-4 left-4 flex items-center gap-2">
+        <div class="absolute top-3 left-3 flex flex-wrap items-center gap-2">
             <select
                 v-if="!scene"
                 v-model="selected"
-                class="rounded border border-neutral-600 bg-neutral-900/80 px-2 py-1 text-sm text-neutral-100"
+                :class="CHIP_CLASS"
+                class="text-white focus:border-focus focus:outline-none"
                 :disabled="!animations.length"
             >
                 <option v-for="name in animations" :key="name" :value="name">{{ name }}</option>
             </select>
             <template v-else>
-                <span class="rounded bg-sidebar/90 px-2 py-1 text-xs text-muted">State: {{ currentState }}</span>
-                <label class="flex items-center gap-1 rounded bg-sidebar/90 px-2 py-1 text-xs text-muted">
-                    <input v-model="showHotspots" type="checkbox">
-                    Show hotspots
+                <label :class="CHIP_CLASS">
+                    Hotspots
+                    <select
+                        v-model="hotspotMode"
+                        class="cursor-pointer rounded bg-control text-white focus-visible:outline-2 focus-visible:outline-focus"
+                    >
+                        <option v-for="mode in HOTSPOT_MODES" :key="mode.id" :value="mode.id">{{ mode.label }}</option>
+                    </select>
                 </label>
                 <label
                     v-if="menuEntries.length"
-                    class="flex items-center gap-1 rounded bg-sidebar/90 px-2 py-1 text-xs text-muted"
+                    :class="CHIP_CLASS"
+                    class="cursor-pointer hover:bg-hover"
                 >
-                    <input v-model="showMenu" type="checkbox">
+                    <input v-model="showMenu" type="checkbox" class="size-4">
                     Show actions
                 </label>
-                <label
-                    v-if="hasVoice"
-                    class="flex items-center gap-1 rounded bg-sidebar/90 px-2 py-1 text-xs text-muted"
-                >
-                    <input v-model="voiceEnabled" type="checkbox">
-                    Voice
-                </label>
+                <AudioControls
+                    v-model:volume="audioVolume"
+                    v-model:captions="audioCaptions"
+                    :voice="hasVoice"
+                />
             </template>
+            <div
+                :class="CHIP_CLASS"
+                class="gap-0 px-1"
+                title="Drag to pan, scroll or pinch to zoom"
+            >
+                <button
+                    type="button"
+                    aria-label="Zoom out"
+                    class="flex size-7 items-center justify-center rounded hover:bg-hover hover:text-white focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40 disabled:hover:bg-transparent"
+                    :disabled="zoom <= MIN_ZOOM"
+                    @click="zoomStep(-1)"
+                >
+                    <MinusIcon class="size-4" aria-hidden="true" focusable="false" />
+                </button>
+                <button
+                    type="button"
+                    aria-label="Reset view"
+                    class="h-7 min-w-14 rounded px-1 tabular-nums hover:bg-hover hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
+                    @click="resetView"
+                >{{ Math.round(zoom * 100) }}%</button>
+                <button
+                    type="button"
+                    aria-label="Zoom in"
+                    class="flex size-7 items-center justify-center rounded hover:bg-hover hover:text-white focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40 disabled:hover:bg-transparent"
+                    :disabled="zoom >= MAX_ZOOM"
+                    @click="zoomStep(1)"
+                >
+                    <PlusIcon class="size-4" aria-hidden="true" focusable="false" />
+                </button>
+            </div>
+            <button
+                v-if="fullscreenSupported"
+                type="button"
+                :aria-label="fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'"
+                :title="fullscreen ? 'Exit fullscreen' : 'Fullscreen'"
+                class="grid size-9 place-items-center rounded-lg border border-line bg-control/95 text-muted shadow-lg shadow-black/40 backdrop-blur hover:bg-hover hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
+                @click="toggleFullscreen"
+            >
+                <FullscreenIcon :fullscreen="fullscreen" class="size-5" aria-hidden="true" focusable="false" />
+            </button>
         </div>
 
         <SceneActionMenu
@@ -383,9 +514,30 @@ onBeforeUnmount(() => {
         />
 
         <p
-            v-if="subtitle"
+            v-if="subtitle && audioCaptions"
             class="absolute inset-x-4 bottom-4 mx-auto max-w-2xl rounded-lg bg-black/70 px-4 py-2 text-center text-sm whitespace-pre-line text-white"
         >{{ subtitle.text }}<span v-if="subtitle.ai" class="mt-1 block text-xs text-subtle">AI translation</span></p>
         <p v-if="error" class="absolute bottom-4 left-4 text-sm text-red-400">{{ error }}</p>
+        <p
+            v-if="fullscreenMessage"
+            role="status"
+            class="pointer-events-none absolute inset-x-4 top-16 z-30 text-center text-sm text-white"
+        >{{ fullscreenMessage }}</p>
     </div>
 </template>
+
+<style scoped>
+.canvas-stage:fullscreen {
+    width: 100vw;
+    height: 100dvh;
+    min-height: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: black;
+}
+
+.canvas-stage::backdrop {
+    background: black;
+}
+</style>
