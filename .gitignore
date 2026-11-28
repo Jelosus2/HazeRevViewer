@@ -15,6 +15,7 @@ coverage
 *.local
 
 public/data/
+.wrangler
 
 # Editor directories and files
 .vscode/*
