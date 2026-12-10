@@ -20,7 +20,7 @@ import LayerControls from "./LayerControls.vue";
 import SlotPickMenu from "./SlotPickMenu.vue";
 
 import { fetchJson } from "@/data/fetchData";
-import { loadSkeleton } from "@/spine/loadSkeleton";
+import { createSkeletonLoader } from "@/spine/loadSkeleton";
 import { createSceneInteractions } from "@/spine/sceneInteraction";
 import { createVoicePlayer } from "@/audio/voicePlayer";
 import { lineText } from "@/data/localizedText";
@@ -28,6 +28,7 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import { createPanZoom, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from "@/spine/panZoom";
 import { createCharacterReactions } from "@/spine/characterReactions";
 import { createSlotLayers } from "@/spine/slotLayers";
+import { isMobile } from "@/device";
 import { Application, Container, Graphics, Rectangle } from "pixi.js";
 import { Spine } from "@pixi-spine/runtime-3.8";
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch, computed } from "vue";
@@ -74,6 +75,7 @@ const stateGroups = new Map<string, number>();
 const fittedFrame = { x: 0, y: 0 };
 const skeletonNames = new Map<Spine, string>();
 const pickOutline = new Graphics();
+const skeletonLoader = createSkeletonLoader();
 
 let app: Application | undefined;
 let highlightedRegion: number | null = null;
@@ -83,6 +85,7 @@ let panZoom: PanZoom | null = null;
 let fitScale = 1;
 let slotLayers: SlotLayers | null = null;
 let frameMask: Graphics | undefined;
+let disposed = false;
 
 interface ResolvedLayer {
     prefab: PrefabNode;
@@ -139,7 +142,7 @@ async function buildNode(node: PrefabNode, isRoot: boolean, animation: string, s
 
     if (node.spine?.skeleton)
     {
-        const { index, skeletonData } = await loadSkeleton(node.spine.skeleton);
+        const { index, skeletonData } = await skeletonLoader.load(node.spine.skeleton);
         const spine = new Spine(skeletonData);
 
         skeletonNames.set(spine, index.name);
@@ -192,6 +195,9 @@ async function playMenuEntry(entry: ActionMenuEntry) {
 
 async function build() {
     const skin = await fetchJson<SkinRecord>(`skins/${props.skinId}.json`);
+
+    if (disposed)
+        return;
 
     if (skin.audio)
     {
@@ -495,7 +501,7 @@ onMounted(async () => {
         backgroundAlpha: 0,
         antialias: true,
         autoDensity: true,
-        resolution: window.devicePixelRatio
+        resolution: isMobile ? Math.min(window.devicePixelRatio, 2) : window.devicePixelRatio
     });
 
     app.stage.eventMode = "static";
@@ -513,15 +519,19 @@ onMounted(async () => {
     }
     catch (cause)
     {
-        error.value = String(cause);
+        if (!disposed)
+            error.value = String(cause);
     }
 });
 
 onBeforeUnmount(() => {
+    disposed = true;
+
     document.removeEventListener("fullscreenchange", onFullscreenChange);
     panZoom?.dispose();
     voice?.dispose();
     app?.destroy(true, { children: true });
+    skeletonLoader.dispose();
 });
 </script>
 

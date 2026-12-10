@@ -1,5 +1,6 @@
 import { DATA_ROOT, fetchJson, fetchOk } from "@/data/fetchData";
-import { Assets, BaseTexture, Rectangle, Texture } from "pixi.js";
+import { isMobile } from "@/device";
+import { BaseTexture, Rectangle, Texture } from "pixi.js";
 import { AtlasAttachmentLoader, SkeletonBinary, SkeletonJson, type SkeletonData } from "@pixi-spine/runtime-3.8";
 import { TextureAtlas } from "@pixi-spine/base";
 
@@ -9,6 +10,7 @@ export interface SpinePage {
     atlasSize: [number, number];
     textureSize: [number, number];
     stretched: boolean;
+    mobileFile?: string;
 }
 
 export interface SkeletonIndex {
@@ -33,13 +35,12 @@ interface LoadedPage {
     base: BaseTexture;
 }
 
-const PLACEHOLDER_MARGIN = 16;
-
-async function loadPage(dir: string, info: SpinePage): Promise<[string, LoadedPage]> {
-    const texture = await Assets.load<Texture>(dir + info.file);
-
-    return [info.file, { info, base: texture.baseTexture }];
+export interface SkeletonLoader {
+    load: (indexPath: string) => Promise<LoadedSkeleton>;
+    dispose: () => void;
 }
+
+const PLACEHOLDER_MARGIN = 16;
 
 function placeRegions(atlas: TextureAtlas, pages: Map<string, LoadedPage>) {
     for (const region of atlas.regions)
@@ -81,38 +82,74 @@ function placeRegions(atlas: TextureAtlas, pages: Map<string, LoadedPage>) {
     }
 }
 
-export async function loadSkeleton(indexPath: string): Promise<LoadedSkeleton> {
-    const index = await fetchJson<SkeletonIndex>(indexPath);
-    const dir = DATA_ROOT + indexPath.slice(0, indexPath.lastIndexOf("/") + 1);
-    const [atlasText, skeletonSource, pageEntries] = await Promise.all([
-        fetchOk(dir + index.atlas).then((r) => r.text()),
-        index.skeletonFormat === "json"
-            ? fetchOk(dir + index.skeleton).then((r) => r.json())
-            : fetchOk(dir + index.skeleton).then((r) => r.arrayBuffer()),
-        Promise.all(index.pages.map((info) => loadPage(dir, info)))
-    ]);
+export function createSkeletonLoader(): SkeletonLoader {
+    const controller = new AbortController();
+    const textures = new Map<string, Promise<BaseTexture>>();
 
-    const pages = new Map(pageEntries);
-    const atlas = await new Promise<TextureAtlas>((resolve) => {
-        new TextureAtlas(atlasText, (pageName, done) => {
-            const page = pages.get(pageName);
-            if (!page)
-                throw new Error(`Atlas page ${pageName} not in ${indexPath}`);
+    function loadTexture(url: string): Promise<BaseTexture> {
+        const cached = textures.get(url);
+        if (cached)
+            return cached;
 
-            const [width, height] = page.info.atlasSize;
-            done(new BaseTexture(null, { width: width + PLACEHOLDER_MARGIN, height: height + PLACEHOLDER_MARGIN }));
-        }, (loaded) => resolve(loaded));
-    });
+        const texture = fetchOk(url, controller.signal)
+            .then((response) => response.blob())
+            .then((blob) => createImageBitmap(blob))
+            .then((bitmap) => new BaseTexture(bitmap, { resourceOptions: { ownsImageBitmap: true } }));
 
-    placeRegions(atlas, pages);
+        textures.set(url, texture);
 
-    const attachmentLoader = new AtlasAttachmentLoader(atlas);
-    let skeletonData: SkeletonData;
+        return texture;
+    }
 
-    if (skeletonSource instanceof ArrayBuffer)
-        skeletonData = new SkeletonBinary(attachmentLoader).readSkeletonData(new Uint8Array(skeletonSource));
-    else
-        skeletonData = new SkeletonJson(attachmentLoader).readSkeletonData(skeletonSource);
+    async function loadPage(dir: string, info: SpinePage): Promise<[string, LoadedPage]> {
+        const base = await loadTexture(dir + (isMobile && info.mobileFile ? info.mobileFile : info.file));
 
-    return { index, skeletonData };
+        return [info.file, { info: { ...info, textureSize: [base.realWidth, base.realHeight] }, base }];
+    }
+
+    async function load(indexPath: string): Promise<LoadedSkeleton> {
+        const index = await fetchJson<SkeletonIndex>(indexPath, controller.signal);
+        const dir = DATA_ROOT + indexPath.slice(0, indexPath.lastIndexOf("/") + 1);
+
+        const [atlasText, skeletonSource, pageEntries] = await Promise.all([
+            fetchOk(dir + index.atlas, controller.signal).then((r) => r.text()),
+            index.skeletonFormat === "json"
+                ? fetchOk(dir + index.skeleton, controller.signal).then((r) => r.json())
+                : fetchOk(dir + index.skeleton, controller.signal).then((r) => r.arrayBuffer()),
+            Promise.all(index.pages.map((info) => loadPage(dir, info)))
+        ]);
+
+        const pages = new Map(pageEntries);
+        const atlas = await new Promise<TextureAtlas>((resolve) => {
+            new TextureAtlas(atlasText, (pageName, done) => {
+                const page = pages.get(pageName);
+                if (!page)
+                    throw new Error(`Atlas page ${pageName} not in ${indexPath}`);
+
+                const [width, height] = page.info.atlasSize;
+                done(new BaseTexture(null, { width: width + PLACEHOLDER_MARGIN, height: height + PLACEHOLDER_MARGIN }));
+            }, (loaded) => resolve(loaded));
+        });
+
+        placeRegions(atlas, pages);
+
+        const attachmentLoader = new AtlasAttachmentLoader(atlas);
+        let skeletonData: SkeletonData;
+
+        if (skeletonSource instanceof ArrayBuffer)
+            skeletonData = new SkeletonBinary(attachmentLoader).readSkeletonData(new Uint8Array(skeletonSource));
+        else
+            skeletonData = new SkeletonJson(attachmentLoader).readSkeletonData(skeletonSource);
+
+        return { index, skeletonData };
+    }
+
+    function dispose() {
+        controller.abort();
+
+        for (const texture of textures.values())
+            texture.then((base) => base.destroy()).catch(() => {});
+    }
+
+    return { load, dispose };
 }

@@ -1,6 +1,7 @@
 import type { SkinAudio } from "@/data/types";
 
 import { DATA_ROOT, fetchOk } from "@/data/fetchData";
+import { isMobile } from "@/device";
 
 export interface VoicePlayer {
     play: (cue: string | null, onEnd?: () => void) => Promise<void>;
@@ -10,7 +11,7 @@ export interface VoicePlayer {
 }
 
 export function createVoicePlayer(audio: SkinAudio): VoicePlayer {
-    const context = new AudioContext();
+    const context = new AudioContext(isMobile ? { sampleRate: 24000 } : undefined);
     const gain = context.createGain();
     const buffers = new Map<number, Promise<AudioBuffer>>();
 
